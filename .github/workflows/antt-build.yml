@@ -1,0 +1,453 @@
+name: Build Standalone AnTT
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: none
+  checks: none
+  deployments: none
+  issues: none
+  packages: none
+  pull-requests: none
+  repository-projects: none
+  security-events: none
+  statuses: none
+
+concurrency:
+  group: antt-build
+  cancel-in-progress: false
+
+jobs:
+  build-and-qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Record actual runner resources
+        id: runner-info
+        run: |
+          set -euo pipefail
+          echo "runner_arch=$(uname -m)" >> "$GITHUB_OUTPUT"
+          echo "runner_os_name=$(cat /etc/os-release | grep ^PRETTY_NAME | cut -d= -f2 | tr -d '"')" >> "$GITHUB_OUTPUT"
+          echo "runner_cpus=$(nproc)" >> "$GITHUB_OUTPUT"
+          echo "runner_mem_total_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" >> "$GITHUB_OUTPUT"
+          echo "runner_disk_avail_kb=$(df --output=avail / | tail -1)" >> "$GITHUB_OUTPUT"
+          echo "runner_swap_total_kb=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout sandbox repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9afc83
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned upstream Rattle source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9afc83
+        with:
+          repository: anthropics/rattle
+          ref: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+          fetch-depth: 1
+          path: rattle-upstream
+          persist-credentials: false
+
+      - name: Verify upstream identifiers
+        id: verify-identifiers
+        run: |
+          set -euo pipefail
+          cd rattle-upstream
+
+          EXPECTED_COMMIT="3237c1496bb7566637d2bacf51c67d8c984d4e56"
+          EXPECTED_TOOLCHAIN="nightly-2026-08-15"
+          EXPECTED_LOCKFILE_SHA="c8c347f6a3fadb2ff47ae90d5407c86db8d345a13157a2f02df9d7765ea49447"
+
+          # Run git rev-parse from within the checked-out upstream repository
+          ACTUAL_COMMIT=$(git rev-parse HEAD)
+          ACTUAL_TOOLCHAIN=$(grep 'channel' antt/rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          ACTUAL_LOCKFILE_SHA=$(sha256sum antt/Cargo.lock | awk '{print $1}')
+
+          echo "Commit: $ACTUAL_COMMIT (expected: $EXPECTED_COMMIT)"
+          echo "Toolchain: $ACTUAL_TOOLCHAIN (expected: $EXPECTED_TOOLCHAIN)"
+          echo "Cargo.lock SHA-256: $ACTUAL_LOCKFILE_SHA (expected: $EXPECTED_LOCKFILE_SHA)"
+
+          if [ "$ACTUAL_COMMIT" != "$EXPECTED_COMMIT" ]; then
+            echo "ERROR: Commit mismatch" >&2
+            exit 1
+          fi
+          if [ "$ACTUAL_TOOLCHAIN" != "$EXPECTED_TOOLCHAIN" ]; then
+            echo "ERROR: Toolchain mismatch" >&2
+            exit 1
+          fi
+          if [ "$ACTUAL_LOCKFILE_SHA" != "$EXPECTED_LOCKFILE_SHA" ]; then
+            echo "ERROR: Cargo.lock hash mismatch" >&2
+            exit 1
+          fi
+
+          echo "commit_sha=$ACTUAL_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$ACTUAL_TOOLCHAIN" >> "$GITHUB_OUTPUT"
+          echo "lockfile_sha=$ACTUAL_LOCKFILE_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Verify required license and notice files
+        id: verify-attribution
+        run: |
+          set -euo pipefail
+          cd rattle-upstream
+
+          LICENSE_FOUND=false
+          NOTICE_FOUND=false
+
+          if [ -f LICENSE ]; then
+            echo "LICENSE found"
+            LICENSE_FOUND=true
+          fi
+          if [ -f NOTICE ]; then
+            echo "NOTICE found"
+            NOTICE_FOUND=true
+          fi
+          if [ -f antt/NOTICE.md ]; then
+            echo "antt/NOTICE.md found"
+          fi
+
+          echo "license_found=$LICENSE_FOUND" >> "$GITHUB_OUTPUT"
+          echo "notice_found=$NOTICE_FOUND" >> "$GITHUB_OUTPUT"
+
+          # Report missing files but do not fail (warning only)
+          if [ "$LICENSE_FOUND" = "false" ]; then
+            echo "WARNING: LICENSE file not found in upstream" >&2
+          fi
+          if [ "$NOTICE_FOUND" = "false" ]; then
+            echo "WARNING: NOTICE file not found in upstream" >&2
+          fi
+
+      - name: Install pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install nightly-2026-08-15 --profile minimal --component clippy --component rustfmt
+          rustup toolchain list
+
+      - name: Verify build prerequisites
+        run: |
+          set -euo pipefail
+          echo "Rust: $(rustc --version)"
+          echo "Cargo: $(cargo --version)"
+          echo "GCC: $(gcc --version | head -1)"
+          echo "Linker: $(ld --version | head -1)"
+          echo "GNU time: $(/usr/bin/time --version 2>&1 | head -1)"
+
+      - name: Record pre-build state
+        id: pre-build
+        run: |
+          set -euo pipefail
+          echo "start_time_ns=$(date +%s%N)" >> "$GITHUB_OUTPUT"
+          echo "pre_build_disk_avail_kb=$(df --output=avail / | tail -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Build AnTT binaries
+        id: build
+        run: |
+          set -euo pipefail
+          cd rattle-upstream/antt
+
+          export CARGO_BUILD_JOBS=2
+          export CARGO_INCREMENTAL=0
+          export CARGO_NET_OFFLINE=false
+
+          # Build only the two required binaries, no full Rattle compilation
+          # Package names verified against Cargo manifests:
+          #   antt (crates/antt/, src/main.rs) -> binary antt
+          #   antt-core (crates/antt-core/, src/main.rs) -> binary antt-core
+          #   antt-cli is a library dependency of antt, not a binary-producing package
+          set +e
+          /usr/bin/time -v cargo build --release --locked -p antt -p antt-core \
+            --config profile.release.lto=false \
+            --config profile.release.codegen-units=4 \
+            --config profile.release.debug=0 \
+            2> build-time.log
+          BUILD_EXIT=$?
+          set -e
+
+          # Preserve build log regardless of outcome
+          cp build.log /tmp/antt-build.log 2>/dev/null || true
+          cp build-time.log /tmp/antt-build-time.log 2>/dev/null || true
+
+          if [ $BUILD_EXIT -ne 0 ]; then
+            echo "Build failed with exit code $BUILD_EXIT" >&2
+            echo "build_exit=$BUILD_EXIT" >> "$GITHUB_OUTPUT"
+            exit $BUILD_EXIT
+          fi
+
+          echo "build_exit=0" >> "$GITHUB_OUTPUT"
+
+          # Verify binaries exist at documented paths
+          ls -lh target/release/antt target/release/antt-core
+
+          # Capture time output
+          cp build-time.log /tmp/antt-build-time.log
+
+      - name: Parse build resource measurements
+        id: build-resources
+        run: |
+          set -euo pipefail
+          cd rattle-upstream/antt
+
+          WALL_CLOCK=$(grep 'Elapsed (wall clock) time' build-time.log | sed 's/.*: //')
+          USER_CPU=$(grep 'User time' build-time.log | sed 's/.*: //')
+          SYS_CPU=$(grep 'System time' build-time.log | sed 's/.*: //')
+          PEAK_RSS=$(grep 'Maximum resident set size' build-time.log | sed 's/.*: //')
+
+          echo "wall_clock=$WALL_CLOCK" >> "$GITHUB_OUTPUT"
+          echo "user_cpu=$USER_CPU" >> "$GITHUB_OUTPUT"
+          echo "system_cpu=$SYS_CPU" >> "$GITHUB_OUTPUT"
+          echo "peak_rss_kb=$PEAK_RSS" >> "$GITHUB_OUTPUT"
+
+          echo "Build wall-clock: $WALL_CLOCK"
+          echo "Build user CPU: $USER_CPU"
+          echo "Build system CPU: $SYS_CPU"
+          echo "Build peak RSS: $PEAK_RSS KB"
+
+      - name: Verify actual build target and architecture
+        id: verify-target
+        run: |
+          set -euo pipefail
+          cd rattle-upstream/antt
+
+          ACTUAL_ARCH=$(uname -m)
+          echo "actual_arch=$ACTUAL_ARCH" >> "$GITHUB_OUTPUT"
+
+          # Check binary format
+          echo "antt binary format:"
+          file target/release/antt
+          echo "antt-core binary format:"
+          file target/release/antt-core
+
+          # Check dynamic library dependencies
+          echo "antt dynamic dependencies:"
+          ldd target/release/antt 2>/dev/null || echo "  (static or ldd unavailable)"
+          echo "antt-core dynamic dependencies:"
+          ldd target/release/antt-core 2>/dev/null || echo "  (static or ldd unavailable)"
+
+      - name: Prepare smoke test directory
+        id: smoke-prep
+        run: |
+          set -euo pipefail
+          cd rattle-upstream/antt
+
+          TEST_DIR=$(mktemp -d)
+          echo "test_dir=$TEST_DIR" >> "$GITHUB_OUTPUT"
+
+          # Copy standard library (required for std.Path, Id, refl)
+          # cp -rL dereferences symlinks to avoid nested directory issues
+          cp -rL lib "$TEST_DIR/lib"
+
+          # Copy test files from sandbox repository using GITHUB_WORKSPACE
+          cp "$GITHUB_WORKSPACE/tests/T01_ValidArithmetic.antt" "$TEST_DIR/"
+          cp "$GITHUB_WORKSPACE/tests/T02_InvalidProposition.antt" "$TEST_DIR/"
+
+          # Create AnTT project configuration
+          printf '%s\n' '{' '  "name": "smoke",' '  "src": ".",' '  "mounts": {"std": "./lib"},' '  "native-extensions": ["nat"]' '}' > "$TEST_DIR/antt-project.json"
+
+          # Verify project configuration resolves
+          cat "$TEST_DIR/antt-project.json"
+
+          echo "Test directory prepared: $TEST_DIR"
+
+      - name: Run canonical smoke-test harness
+        id: smoke-harness
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cd rattle-upstream/antt
+
+          TEST_DIR="${{ steps.smoke-prep.outputs.test_dir }}"
+          RESULTS_FILE="/tmp/smoke-results.txt"
+          rm -f "$RESULTS_FILE"
+
+          # Make harness executable
+          chmod +x "$GITHUB_WORKSPACE/tools/run-smoke-tests.sh"
+
+          # Invoke canonical harness exactly once
+          if "$GITHUB_WORKSPACE/tools/run-smoke-tests.sh" \
+              "$PWD/target/release" \
+              "$TEST_DIR" \
+              "$TEST_DIR/lib" \
+              "$RESULTS_FILE"; then
+            echo "harness_exit=0" >> "$GITHUB_OUTPUT"
+          else
+            HARNESS_EXIT=$?
+            echo "harness_exit=$HARNESS_EXIT" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Load smoke test results
+        id: smoke-results
+        run: |
+          set -euo pipefail
+          RESULTS_FILE="/tmp/smoke-results.txt"
+
+          if [ ! -f "$RESULTS_FILE" ]; then
+            echo "ERROR: Smoke test results file not found" >&2
+            exit 1
+          fi
+
+          # Source the results file to set variables
+          while IFS='=' read -r key value; do
+            echo "${key}=${value}" >> "$GITHUB_OUTPUT"
+          done < "$RESULTS_FILE"
+
+          echo "Smoke test results loaded from $RESULTS_FILE"
+
+      - name: Prepare artifact (only if both smoke tests pass)
+        id: artifact-prep
+        run: |
+          set -euo pipefail
+          cd rattle-upstream/antt
+
+          QUALIFICATION_PASSED="${{ steps.smoke-results.outputs.QUALIFICATION_PASSED }}"
+
+          if [ "$QUALIFICATION_PASSED" != "true" ]; then
+            echo "Skipping artifact packaging: smoke tests did not pass" >&2
+            echo "skip_artifact=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "skip_artifact=false" >> "$GITHUB_OUTPUT"
+
+          ARTIFACT_DIR=$(mktemp -d)/antt-artifact
+          mkdir -p "$ARTIFACT_DIR/bin"
+          mkdir -p "$ARTIFACT_DIR/lib"
+          mkdir -p "$ARTIFACT_DIR/manifest"
+
+          # Copy binaries only (no nested directories)
+          cp target/release/antt "$ARTIFACT_DIR/bin/"
+          cp target/release/antt-core "$ARTIFACT_DIR/bin/"
+
+          # Copy standard library (required for std.Path, Id, refl at runtime)
+          # cp -rL dereferences symlinks, avoids nested directory issues
+          cp -rL lib "$ARTIFACT_DIR/lib"
+
+          # Copy license and notice files (verify they exist, do not silently ignore)
+          if [ -f LICENSE ]; then
+            cp LICENSE "$ARTIFACT_DIR/"
+          else
+            echo "WARNING: LICENSE not found in upstream" >&2
+          fi
+          if [ -f NOTICE ]; then
+            cp NOTICE "$ARTIFACT_DIR/"
+          else
+            echo "WARNING: NOTICE not found in upstream" >&2
+          fi
+          if [ -f antt/NOTICE.md ]; then
+            cp antt/NOTICE.md "$ARTIFACT_DIR/antt-NOTICE.md"
+          else
+            echo "WARNING: antt/NOTICE.md not found in upstream" >&2
+          fi
+
+          # Record actual build metadata
+          ACTUAL_ARCH=$(uname -m)
+          RUSTC_VER=$(rustc --version)
+          CARGO_VER=$(cargo --version)
+
+          # Generate manifest
+          MANIFEST="$ARTIFACT_DIR/manifest/build-manifest.txt"
+          {
+            echo "Upstream repository: https://github.com/anthropics/rattle"
+            echo "Upstream commit: ${{ steps.verify-identifiers.outputs.commit_sha }}"
+            echo "Cargo.lock SHA-256: ${{ steps.verify-identifiers.outputs.lockfile_sha }}"
+            echo "Rust toolchain: ${{ steps.verify-identifiers.outputs.toolchain }}"
+            echo "Build date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Runner arch: ${{ steps.runner-info.outputs.runner_arch }}"
+            echo "Actual arch: $ACTUAL_ARCH"
+            echo "Runner OS: ${{ steps.runner-info.outputs.runner_os_name }}"
+            echo "Runner CPUs: ${{ steps.runner-info.outputs.runner_cpus }}"
+            echo "Runner memory total KB: ${{ steps.runner-info.outputs.runner_mem_total_kb }}"
+            echo "Runner disk avail KB: ${{ steps.runner-info.outputs.runner_disk_avail_kb }}"
+            echo "Build target: x86_64-unknown-linux-gnu"
+            echo "Build flags: --release --locked -p antt -p antt-core --config profile.release.lto=false --config profile.release.codegen-units=4 --config profile.release.debug=0"
+            echo ""
+            echo "Rust version: $RUSTC_VER"
+            echo "Cargo version: $CARGO_VER"
+            echo ""
+            echo "Binary hashes (file-level SHA-256):"
+            sha256sum "$ARTIFACT_DIR/bin/antt"
+            sha256sum "$ARTIFACT_DIR/bin/antt-core"
+            echo ""
+            echo "Dynamic library dependencies (antt):"
+            ldd "$ARTIFACT_DIR/bin/antt" 2>/dev/null || echo "  (static or ldd unavailable)"
+            echo ""
+            echo "Dynamic library dependencies (antt-core):"
+            ldd "$ARTIFACT_DIR/bin/antt-core" 2>/dev/null || echo "  (static or ldd unavailable)"
+            echo ""
+            echo "Build resource consumption:"
+            echo "  Wall-clock: ${{ steps.build-resources.outputs.wall_clock }}"
+            echo "  User CPU: ${{ steps.build-resources.outputs.user_cpu }}"
+            echo "  System CPU: ${{ steps.build-resources.outputs.system_cpu }}"
+            echo "  Peak RSS: ${{ steps.build-resources.outputs.peak_rss_kb }} KB"
+            echo ""
+            echo "Smoke test outcomes:"
+            echo "  T01 (valid arithmetic): accepted (exit ${{ steps.smoke-results.outputs.T01_EXIT }})"
+            echo "  T02 (invalid arithmetic): rejected (exit ${{ steps.smoke-results.outputs.T02_EXIT }})"
+            echo ""
+            echo "Smoke test resource consumption:"
+            echo "  T01 wall-clock: ${{ steps.smoke-results.outputs.T01_WALL_CLOCK }}"
+            echo "  T01 peak RSS: ${{ steps.smoke-results.outputs.T01_PEAK_RSS_KB }} KB"
+            echo "  T02 wall-clock: ${{ steps.smoke-results.outputs.T02_WALL_CLOCK }}"
+            echo "  T02 peak RSS: ${{ steps.smoke-results.outputs.T02_PEAK_RSS_KB }} KB"
+          } > "$MANIFEST"
+
+          cat "$MANIFEST"
+
+          # Generate file-level SHA-256 hashes for entire artifact, excluding checksum manifest itself
+          HASH_MANIFEST="$ARTIFACT_DIR/manifest/file-hashes.txt"
+          (cd "$ARTIFACT_DIR" && find . -type f ! -name 'file-hashes.txt' -exec sha256sum {} + | sort) > "$HASH_MANIFEST"
+
+          # Create tarball
+          ARTIFACT_TARBALL="${{ runner.temp }}/antt-build-artifact.tar.gz"
+          tar -czf "$ARTIFACT_TARBALL" -C "$(dirname "$ARTIFACT_DIR")" "$(basename "$ARTIFACT_DIR")"
+          echo "artifact_path=$ARTIFACT_TARBALL" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SHA-256 manifest for artifact
+        id: artifact-manifest
+        if: steps.artifact-prep.outputs.skip_artifact != 'true'
+        run: |
+          set -euo pipefail
+          ARTIFACT_TARBALL="${{ steps.artifact-prep.outputs.artifact_path }}"
+          MANIFEST_PATH="${{ runner.temp }}/antt-artifact-sha256.txt"
+          sha256sum "$ARTIFACT_TARBALL" > "$MANIFEST_PATH"
+          cat "$MANIFEST_PATH"
+          echo "manifest_path=$MANIFEST_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifact
+        if: steps.artifact-prep.outputs.skip_artifact != 'true'
+        uses: actions/upload-artifact@45455846e1d7a5e131a9ce3b9571e0e7e437b02f
+        with:
+          name: antt-build-artifact
+          path: |
+            ${{ steps.artifact-prep.outputs.artifact_path }}
+            ${{ steps.artifact-manifest.outputs.manifest_path }}
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload build diagnostics on failure
+        if: failure() || steps.build.outputs.build_exit != '0'
+        continue-on-error: true
+        uses: actions/upload-artifact@45455846e1d7a5e131a9ce3b9571e0e7e437b02f
+        with:
+          name: antt-build-diagnostics
+          path: |
+            /tmp/antt-build.log
+            /tmp/antt-build-time.log
+            rattle-upstream/antt/build.log
+            rattle-upstream/antt/build-time.log
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload smoke-test diagnostics on failure
+        if: failure() && steps.smoke-harness.outputs.harness_exit != '0'
+        continue-on-error: true
+        uses: actions/upload-artifact@45455846e1d7a5e131a9ce3b9571e0e7e437b02f
+        with:
+          name: antt-smoke-diagnostics
+          path: |
+            /tmp/t01-diagnostics.txt
+            /tmp/t02-diagnostics.txt
+            /tmp/t01-time.log
+            /tmp/t02-time.log
+          retention-days: 7
+          if-no-files-found: error

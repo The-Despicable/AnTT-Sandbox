@@ -1,0 +1,12 @@
+-- RATTLE-REMOTE-BUILD-002 Test T08
+-- Proof-hole rejection: hole exclusively in proof body of a fixed, valid theorem.
+-- PROPOSITION IS COMPLETE AND VALID; hole appears only in the proof body.
+-- Phase 1 (development mode): antt check --allow-holes → exits 0 (hole admitted provisionally)
+-- Phase 2 (final mode):     antt check        → exits 1 (hole remains, not a complete proof)
+-- Development-mode acceptance is NEVER treated as final verification.
+
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
+from std.Path use refl, ◌≡◌
+
+abbrev two-plus-two : Id ℕᴺ (2 +ᴺ 2) 4
+two-plus-two = ?

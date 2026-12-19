@@ -1,0 +1,11 @@
+-- RATTLE-REMOTE-BUILD-002 Test T06 (Phase 1: Incorrect Proof)
+-- Fixed-specification proof repair.
+-- THEOREM, IMPORTS, AND ASSUMPTIONS ARE IDENTICAL to T06_CorrectedProof.antt.
+-- Only the proof body differs (hole instead of complete proof).
+-- Expected result: antt check exits 1 (refused — hole remains in final mode)
+
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌*◌ as ◌*ᴺ◌
+from std.Path use refl, ◌≡◌
+
+abbrev factorial-5 : Id ℕᴺ (5 *ᴺ 4 *ᴺ 3 *ᴺ 2 *ᴺ 1) 120
+factorial-5 = ?

@@ -82,7 +82,7 @@ T01_TIME_LOG="/tmp/t01-time.log"
 
 T01_EXIT=$(run_test_once \
     "T01: Valid arithmetic identity" \
-    "$TEST_DIR/T01_ValidArithmetic.antt" \
+    "$TEST_DIR/tests/T01_ValidArithmetic.antt" \
     "$T01_DIAGNOSTICS" \
     "$T01_TIME_LOG" \
     "0")
@@ -105,7 +105,7 @@ T02_TIME_LOG="/tmp/t02-time.log"
 
 T02_EXIT=$(run_test_once \
     "T02: Invalid arithmetic proposition" \
-    "$TEST_DIR/T02_InvalidProposition.antt" \
+    "$TEST_DIR/tests/T02_InvalidProposition.antt" \
     "$T02_DIAGNOSTICS" \
     "$T02_TIME_LOG" \
     "1")

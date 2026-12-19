@@ -237,12 +237,16 @@ jobs:
           # cp -rL dereferences symlinks to avoid nested directory issues
           cp -rL lib "$TEST_DIR/lib"
 
-          # Copy test files from sandbox repository using GITHUB_WORKSPACE
-          cp "$GITHUB_WORKSPACE/tests/T01_ValidArithmetic.antt" "$TEST_DIR/"
-          cp "$GITHUB_WORKSPACE/tests/T02_InvalidProposition.antt" "$TEST_DIR/"
+          # Copy test files from sandbox repository into tests/ subdirectory
+          # to avoid source root conflict between project root and lib/
+          mkdir -p "$TEST_DIR/tests"
+          cp "$GITHUB_WORKSPACE/tests/T01_ValidArithmetic.antt" "$TEST_DIR/tests/"
+          cp "$GITHUB_WORKSPACE/tests/T02_InvalidProposition.antt" "$TEST_DIR/tests/"
 
           # Create AnTT project configuration
-          printf '%s\n' '{' '  "name": "smoke",' '  "src": ".",' '  "mounts": {"std": "./lib"},' '  "native-extensions": ["nat"]' '}' > "$TEST_DIR/antt-project.json"
+          # src: "tests" puts test files in a separate subdirectory from lib/
+          # mounts: {"std": "lib"} references the standard library at project root level
+          printf '%s\n' '{' '  "name": "smoke",' '  "src": "tests",' '  "mounts": {"std": "lib"},' '  "native-extensions": ["nat"]' '}' > "$TEST_DIR/antt-project.json"
 
           # Verify project configuration resolves
           cat "$TEST_DIR/antt-project.json"

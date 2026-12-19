@@ -37,12 +37,12 @@ jobs:
           echo "runner_swap_total_kb=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" >> "$GITHUB_OUTPUT"
 
       - name: Checkout sandbox repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9afc83
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
 
       - name: Checkout pinned upstream Rattle source
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9afc83
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: anthropics/rattle
           ref: 3237c1496bb7566637d2bacf51c67d8c984d4e56
@@ -415,7 +415,7 @@ jobs:
 
       - name: Upload build artifact
         if: steps.artifact-prep.outputs.skip_artifact != 'true'
-        uses: actions/upload-artifact@45455846e1d7a5e131a9ce3b9571e0e7e437b02f
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882
         with:
           name: antt-build-artifact
           path: |
@@ -427,7 +427,7 @@ jobs:
       - name: Upload build diagnostics on failure
         if: failure() || steps.build.outputs.build_exit != '0'
         continue-on-error: true
-        uses: actions/upload-artifact@45455846e1d7a5e131a9ce3b9571e0e7e437b02f
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882
         with:
           name: antt-build-diagnostics
           path: |
@@ -441,7 +441,7 @@ jobs:
       - name: Upload smoke-test diagnostics on failure
         if: failure() && steps.smoke-harness.outputs.harness_exit != '0'
         continue-on-error: true
-        uses: actions/upload-artifact@45455846e1d7a5e131a9ce3b9571e0e7e437b02f
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882
         with:
           name: antt-smoke-diagnostics
           path: |

@@ -5,7 +5,6 @@
 -- Verification obligation: Native computation reduces 2 + 2 to 4; kernel checks refl.
 
 from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
-from std.Path use refl, ◌≡◌
 
 abbrev two-plus-two : Id ℕᴺ (2 +ᴺ 2) 4
 two-plus-two = refl

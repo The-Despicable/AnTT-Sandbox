@@ -4,7 +4,6 @@
 -- Distinguishes semantic rejection from syntax, import, or infrastructure failure.
 
 from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
-from std.Path use refl, ◌≡◌
 
 abbrev two-plus-two-is-five : Id ℕᴺ (2 +ᴺ 2) 5
 two-plus-two-is-five = refl

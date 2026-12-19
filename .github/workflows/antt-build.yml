@@ -248,8 +248,13 @@ jobs:
           # mounts: {"std": "lib"} references the standard library at project root level
           printf '%s\n' '{' '  "name": "smoke",' '  "src": "tests",' '  "mounts": {"std": "lib"},' '  "native-extensions": ["nat"]' '}' > "$TEST_DIR/antt-project.json"
 
+          # Create Lib.antt declaring test modules (required by AnTT module system)
+          printf '%s\n' 'mod T01_ValidArithmetic' 'mod T02_InvalidProposition' > "$TEST_DIR/tests/Lib.antt"
+
           # Verify project configuration resolves
           cat "$TEST_DIR/antt-project.json"
+          echo "---"
+          cat "$TEST_DIR/tests/Lib.antt"
 
           echo "Test directory prepared: $TEST_DIR"
 

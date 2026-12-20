@@ -10,4 +10,6 @@ mod T06_UnresolvedName
 mod T07_MissingArgument
 mod T08_MalformedModule
 mod T09_HoleProof
-mod T10_AxiomUndeclared
+mod T10_AxiomUndeclaredmod T01_Determinism
+mod T02_Cache
+mod T09_HoleProofDev

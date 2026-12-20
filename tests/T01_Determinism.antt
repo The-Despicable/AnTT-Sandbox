@@ -1,0 +1,10 @@
+-- RATTLE-REMOTE-BUILD-002 Smoke Test T01
+-- Valid arithmetic identity: 2 + 2 = 4
+-- Syntax verified against: antt/fixtures/native/accept/Arithmetic.antt (lines 19-20)
+-- Expected result: antt check exits 0 (accepted)
+-- Verification obligation: Native computation reduces 2 + 2 to 4; kernel checks refl.
+
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
+
+abbrev two-plus-two : Id ℕᴺ (2 +ᴺ 2) 4
+two-plus-two = refl

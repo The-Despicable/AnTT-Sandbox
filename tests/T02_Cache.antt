@@ -1,0 +1,9 @@
+-- RATTLE-REMOTE-BUILD-002 Smoke Test T02
+-- Invalid arithmetic proposition: 2 + 2 = 5
+-- Expected result: antt check exits 1 (refused, TypeMismatch)
+-- Distinguishes semantic rejection from syntax, import, or infrastructure failure.
+
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
+
+abbrev two-plus-two-is-five : Id ℕᴺ (2 +ᴺ 2) 5
+two-plus-two-is-five = refl

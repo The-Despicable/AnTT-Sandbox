@@ -127,8 +127,8 @@ jobs:
           gcc --version | head -1
           ld --version | head -1
           /usr/bin/time --version 2>&1 | head -1
-          target_triple=$(rustc -vV | awk '/^host:/ {print $2}')
-          echo "target_triple=$target_triple" >> "$GITHUB_OUTPUT"
+          host_triple=$(rustc -vV | awk '/^host:/ {print $2}')
+          echo "host_triple=$host_triple" >> "$GITHUB_OUTPUT"
 
       - name: Build AnTT binaries
         id: build
@@ -142,6 +142,7 @@ jobs:
           export CARGO_INCREMENTAL=0
           target_args=()
           if [ "$MUSL" = "true" ]; then
+            sudo apt-get update && sudo apt-get install -y musl-tools
             rustup target add x86_64-unknown-linux-musl
             target_args=(--target x86_64-unknown-linux-musl)
           fi
@@ -161,12 +162,17 @@ jobs:
           fi
           if [ "$MUSL" = "true" ]; then
             bin_dir="$PWD/target/x86_64-unknown-linux-musl/release"
+            build_target="x86_64-unknown-linux-musl"
           else
             bin_dir="$PWD/target/release"
+            build_target=$(rustc -vV | awk '/^host:/ {print $2}')
           fi
           test -x "$bin_dir/antt"
           test -x "$bin_dir/antt-core"
-          echo "bin_dir=$bin_dir" >> "$GITHUB_OUTPUT"
+          {
+            echo "bin_dir=$bin_dir"
+            echo "build_target=$build_target"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Parse build resource measurements
         id: build-resources
@@ -232,14 +238,21 @@ jobs:
             done < "$RESULTS_FILE"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Package portable artifact
+      - name: Package artifact (glibc build on Ubuntu 24.04; not verified portable to other distributions)
         id: artifact-prep
         if: steps.load-results.outputs.QUALIFICATION_PASSED == 'true'
         env:
           BIN_DIR: ${{ steps.build.outputs.bin_dir }}
           QUALIFICATION: ${{ steps.load-results.outputs.QUALIFICATION_PASSED }}
+          PASS_COUNT: ${{ steps.load-results.outputs.PASS_COUNT }}
+          PLANNED_RUNS: ${{ steps.load-results.outputs.PLANNED_RUNS }}
           SANDBOX_LICENSE: ${{ steps.verify-attribution.outputs.sandbox_license }}
-          TARGET_TRIPLE: ${{ steps.prerequisites.outputs.target_triple }}
+          HOST_TRIPLE: ${{ steps.prerequisites.outputs.host_triple }}
+          BUILD_TARGET: ${{ steps.build.outputs.build_target }}
+          UPSTREAM_COMMIT: ${{ steps.verify-identifiers.outputs.commit }}
+          LOCKFILE_SHA: ${{ steps.verify-identifiers.outputs.lockfile_sha }}
+          BUILD_WALL_CLOCK: ${{ steps.build-resources.outputs.wall_clock }}
+          BUILD_PEAK_RSS_KB: ${{ steps.build-resources.outputs.peak_rss_kb }}
         run: |
           set -euo pipefail
           upstream="$GITHUB_WORKSPACE/rattle-upstream"
@@ -260,41 +273,53 @@ jobs:
           fi
 
           harness_sha=$(sha256sum "$GITHUB_WORKSPACE/tools/run-smoke-tests.sh" | awk '{print $1}')
+          validator_sha=$(sha256sum "$GITHUB_WORKSPACE/tools/validate-results.sh" | awk '{print $1}')
+          test_manifest_sha=$(sha256sum "$GITHUB_WORKSPACE/tests/manifest.json" | awk '{print $1}')
+          project_sha=$(sha256sum "$GITHUB_WORKSPACE/antt-project.json" | awk '{print $1}')
           {
             echo "Upstream repository: https://github.com/anthropics/rattle"
-            echo "Upstream commit: ${{ steps.verify-identifiers.outputs.commit }}"
-            echo "Cargo.lock SHA-256: ${{ steps.verify-identifiers.outputs.lockfile_sha }}"
+            echo "Upstream commit: $UPSTREAM_COMMIT"
+            echo "Cargo.lock SHA-256: $LOCKFILE_SHA"
             echo "Rust toolchain: $RUST_TOOLCHAIN"
             echo "Sandbox commit: $GITHUB_SHA"
             echo "Workflow run id: $GITHUB_RUN_ID"
             echo "Workflow attempt: $GITHUB_RUN_ATTEMPT"
             echo "Sandbox license present: $SANDBOX_LICENSE"
-            echo "Measured target triple: $TARGET_TRIPLE"
+            echo "Host triple: $HOST_TRIPLE"
+            echo "Build target triple: $BUILD_TARGET"
             echo "Non-default build profile: lto=false, codegen-units=4, debug=0"
+            echo "Build flags: --release --locked -p antt -p antt-core (plus target and config overrides)"
             echo "Harness SHA-256: $harness_sha"
-            echo "Build flags: --release --locked -p antt -p antt-core (plus target/config overrides)"
-            echo "Smoke qualification: $QUALIFICATION"
+            echo "Validator SHA-256: $validator_sha"
+            echo "Test manifest SHA-256: $test_manifest_sha"
+            echo "Project config SHA-256: $project_sha"
+            echo "Smoke qualification: $QUALIFICATION ($PASS_COUNT of $PLANNED_RUNS planned runs passed)"
+            echo "Tarball checksum note: antt-build-artifact.sha256 guards against corruption in transit only; it is not an authenticity proof."
             echo "Binary SHA-256:"
             sha256sum "$artifact_dir/bin/antt" "$artifact_dir/bin/antt-core"
             echo "Dynamic dependencies (antt):"
-            ldd "$artifact_dir/bin/antt" 2>/dev/null || echo "(static or ldd unavailable)"
+            ldd "$artifact_dir/bin/antt" 2>&1 || echo "(static or ldd unavailable)"
+            echo "Dynamic dependencies (antt-core):"
+            ldd "$artifact_dir/bin/antt-core" 2>&1 || echo "(static or ldd unavailable)"
+            echo "Test file SHA-256:"
           } > "$artifact_dir/BUILD_MANIFEST.txt"
           for test_path in "$GITHUB_WORKSPACE/tests/"*.antt; do
             sha256sum "$test_path" >> "$artifact_dir/BUILD_MANIFEST.txt"
           done
+
           cp "$RUNNER_TEMP/smoke-results.txt" "$artifact_dir/SMOKE_RESULTS.txt"
           cp "$RUNNER_TEMP/smoke-summary.txt" "$artifact_dir/SMOKE_SUMMARY.txt"
           {
             echo "# Qualification report"
             echo ""
             echo "Generated from workflow run $GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT), sandbox commit $GITHUB_SHA."
-            echo "Upstream commit ${{ steps.verify-identifiers.outputs.commit }}, toolchain $RUST_TOOLCHAIN."
+            echo "Upstream commit $UPSTREAM_COMMIT, toolchain $RUST_TOOLCHAIN, build target $BUILD_TARGET."
             echo ""
-            echo "Smoke qualification: $QUALIFICATION"
-            echo "Build wall clock: ${{ steps.build-resources.outputs.wall_clock }}"
-            echo "Build peak RSS: ${{ steps.build-resources.outputs.peak_rss_kb }} KB"
+            echo "Smoke qualification: $QUALIFICATION ($PASS_COUNT of $PLANNED_RUNS planned runs passed)"
+            echo "Build wall clock: $BUILD_WALL_CLOCK"
+            echo "Build peak RSS: $BUILD_PEAK_RSS_KB KB"
             echo ""
-            echo "Full machine-readable results are in SMOKE_RESULTS.txt."
+            echo "Machine-readable results: SMOKE_RESULTS.txt. Per-test diagnostics: SMOKE_SUMMARY.txt."
             echo "These tests qualify a build. They do not establish kernel soundness."
           } > "$artifact_dir/QUALIFICATION_REPORT.md"
 
@@ -395,6 +420,7 @@ jobs:
           test -s "$root/BUILD_MANIFEST.txt"
           test -s "$root/file-hashes.txt"
           test -s "$root/QUALIFICATION_REPORT.md"
+          grep -q '^Smoke qualification: true' "$root/BUILD_MANIFEST.txt"
           echo "root=$root" >> "$GITHUB_OUTPUT"
 
       - name: Verify file-level hashes
@@ -436,3 +462,23 @@ jobs:
             "$RUNNER_TEMP/verify-results.txt" \
             "$RUNNER_TEMP/verify-summary.txt" \
             "$GITHUB_WORKSPACE/tests/manifest.json"
+
+      - name: Assert extracted artifact re-qualified
+        run: |
+          set -euo pipefail
+          "$GITHUB_WORKSPACE/tools/validate-results.sh" "$RUNNER_TEMP/verify-results.txt"
+          grep -qx 'QUALIFICATION_PASSED=true' "$RUNNER_TEMP/verify-results.txt"
+
+      - name: Upload verification diagnostics on failure
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: antt-verify-diagnostics
+          path: |
+            ${{ runner.temp }}/verify-results.txt
+            ${{ runner.temp }}/verify-summary.txt
+            /tmp/*-diagnostics.txt
+            /tmp/*-time.log
+          retention-days: 7
+          if-no-files-found: warn

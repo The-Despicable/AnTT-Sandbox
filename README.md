@@ -1,11 +1,9 @@
 # AnTT Sandbox
 
-Unofficial, independent build-and-qualification harness for the AnTT proof assistant from
-https://github.com/anthropics/rattle. It compiles AnTT from a pinned upstream commit, runs a
-manifest-driven smoke suite, packages the resulting binaries, and verifies the packaged artifact
-on a fresh runner. AnTT is a research preview with documented soundness holes: passing these
-tests qualifies a build; it does **not** establish kernel soundness and is not a production
-verification service.
+Build-and-qualification harness for the AnTT proof assistant from anthropics/rattle.
+
+This is an unofficial, independent evaluation. AnTT is a research preview with documented
+soundness holes. This repository qualifies a build; it does not establish soundness.
 
 ## Upstream pin
 
@@ -14,20 +12,23 @@ verification service.
 - Toolchain: `nightly-2026-08-15`
 - Cargo.lock SHA-256: `c8c347f6a3fadb2ff47ae90d5407c86db8d345a13157a2f02df9d7765ea49447`
 
-See `UPSTREAM_PROVENANCE.md`. The pin is not changed by this repository.
+The pin is verified in the workflow and is not changed by this repository. See
+`UPSTREAM_PROVENANCE.md`.
 
-## Layout
+## File tree
 
 ```
 README.md
 SECURITY_NOTES.md
 UPSTREAM_PROVENANCE.md
-antt-project.json                  # single source of truth for the smoke project
+antt-project.json
 tests/
-  manifest.json                    # test ids, files, expected outcomes, rationale
-  Lib.antt                         # declares every test module
+  Lib.antt
+  manifest.json
   T01_ValidArithmetic.antt
+  T01_Determinism.antt
   T02_InvalidProposition.antt
+  T02_Cache.antt
   T03_PathSymmetry.antt
   T04_NativePower.antt
   T05_TypeMismatch.antt
@@ -35,54 +36,89 @@ tests/
   T07_MissingArgument.antt
   T08_MalformedModule.antt
   T09_HoleProof.antt
+  T09_HoleProofDev.antt
   T10_AxiomUndeclared.antt
 tools/
-  run-smoke-tests.sh               # canonical harness (manifest-driven)
-  validate-results.sh              # strict results-file validator
+  run-smoke-tests.sh
+  validate-results.sh
+  selftest/
+    harness.sh
+    validator.sh
 .github/workflows/
-  antt-build.yml                   # build + artifact verification
-  lint.yml                         # actionlint + shellcheck only
+  antt-build.yml
+  lint.yml
 ```
 
 ## Dispatching
 
-`antt-build.yml` has a single `workflow_dispatch` trigger. Run it from the Actions tab.
-Optional input `musl` (default `false`) experiments with a musl target build; upstream's own
-bootstrap uses a patched mimalloc for a fully static image, which this harness does not
-replicate, so that path is unverified.
+`antt-build.yml` has a single `workflow_dispatch` trigger. It has two jobs:
 
-The workflow has two jobs:
-
-1. `build`: verifies upstream identifiers and mandatory attribution, installs the pinned
-   toolchain, builds only `antt` and `antt-core`, runs the smoke suite, packages a tarball with
-   a generated `QUALIFICATION_REPORT.md`, and uploads it. The job fails unless qualification
-   passed.
-2. `verify-artifact`: on a fresh runner, downloads the artifact, checks its SHA-256, asserts the
-   extracted layout, verifies file-level hashes, and re-runs the same harness against the
+1. `build` verifies upstream identifiers and mandatory attribution, installs the pinned
+   toolchain, builds only `antt` and `antt-core`, runs the smoke suite, packages a tarball, and
+   uploads it. A final gate fails the job unless qualification passed.
+2. `verify-artifact` runs on a fresh runner, downloads the artifact, checks its checksum,
+   asserts the extracted layout and file hashes, and re-runs the same harness against the
    extracted binaries and library. The workflow is green only if this job passes.
 
-`lint.yml` runs on push and pull request and never builds AnTT.
+The optional `musl` input is experimental and defaults to false. `lint.yml` runs on push and
+pull request; it runs actionlint, shellcheck and the two self-tests and never builds AnTT.
 
-## Artifact contents
+## What the artifact is
 
-`antt-build-artifact` contains `bin/antt`, `bin/antt-core`, the dereferenced `lib/` standard
-library (at `lib/`, never `lib/lib/`), upstream `LICENSE`, `NOTICE` and `antt/NOTICE.md`, a
-generated `BUILD_MANIFEST.txt`, `file-hashes.txt`, `QUALIFICATION_REPORT.md`, and the machine
-and human readable smoke results. A SHA-256 of the tarball is uploaded alongside it.
+A glibc build on Ubuntu 24.04 (x86_64). It is not verified to run on other distributions. The
+musl option is experimental and unverified.
+
+The artifact contains `bin/antt`, `bin/antt-core`, the dereferenced standard library at
+`lib/` (never `lib/lib/`), upstream `LICENSE`, `NOTICE` and `antt/NOTICE.md`, plus
+`BUILD_MANIFEST.txt`, `file-hashes.txt`, `QUALIFICATION_REPORT.md`, `SMOKE_RESULTS.txt` and
+`SMOKE_SUMMARY.txt`.
+
+## Integrity
+
+antt-build-artifact.sha256 is shipped inside the same artifact. It detects corruption in
+transit. It is not proof of origin.
 
 ## Build profile
 
-The build uses a **non-default Cargo profile**: `lto=false`, `codegen-units=4`, `debug=0`,
-with `CARGO_BUILD_JOBS` set to the runner's CPU count. This is recorded in the manifest; it is
-chosen for runner memory and disk limits, not as an upstream-supported verified configuration.
+Built with lto=false, codegen-units=4, debug=0, which differs from upstream's default release
+profile.
 
-## Observed evidence
+## Exit-code assumptions
 
-A prior single-job revision of the workflow was observed in run `50509355617`: build wall clock
-`7:39.54`, peak RSS `6,502,012 KB`, T01 exit `0`, T02 exit `1`. Those figures describe that
-revision only, not the current two-job workflow.
+The harness assumes the following contract for `antt check`:
 
-## License
+- `0` = accepted
+- `1` = rejected
+- anything else = infrastructure failure (including `124` timeout and `137` killed)
 
-This repository does not yet contain its own LICENSE or NOTICE file; that decision is pending
-owner review. Upstream attribution files are packaged in every artifact.
+Verified against upstream `antt/docs/primer.md`, section 2.5 ("The exit status 0, 1, 2, 3"),
+and `antt/crates/antt-cli/src/lib.rs` (exit-status documentation in the CLI help).
+
+The harness itself exits `0` when every planned run passed, `1` for a semantic failure, `2` for
+an infrastructure failure, and `3` for usage, setup or manifest error.
+
+## Test manifest
+
+`tests/manifest.json` drives the harness. Fields:
+
+- `id`: uppercase test id matching `[A-Z][A-Z0-9_]*`; must be unique
+- `file`: `.antt` file name in `tests/`; every `.antt` except `Lib.antt` must be listed once
+- `expected`: `accept`, `reject` or `known_accept`
+- `error_class`: optional expected error kind to match in the diagnostic
+- `msg_contains`: optional literal string that must appear in the diagnostic
+- `flags`: optional list of simple command-line flags, e.g. `["--allow-holes"]`
+- `runs`: number of executions (1–5)
+- `shared_cache`: when true, all runs share one `ANTT_CACHE_DIR`
+- `allowed_exits`: permitted exit codes (reject tests may not allow `0`; accept tests allow
+  exactly `[0]`)
+- `known_issue`: required only for `known_accept`; pointer to upstream documentation
+- `rationale`: required source or reason for the expected verdict
+
+`known_accept` pins a documented upstream hole: it passes while the doc still describes the
+hole as accepted, and flips to a semantic failure if the tool ever rejects it, signalling that
+the manifest needs updating.
+
+## What passing means
+
+Passing means the pinned build produced a binary that gave the expected verdicts on the listed
+tests. It does not establish kernel soundness.

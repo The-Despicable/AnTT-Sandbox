@@ -414,6 +414,18 @@ jobs:
             fi
           done < file-hashes.txt
 
+      - name: Prepare verification test project
+        env:
+          ROOT: ${{ steps.extract.outputs.root }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$ROOT/tests"
+          cp "$GITHUB_WORKSPACE/tests/"*.antt "$ROOT/tests/"
+          cp "$GITHUB_WORKSPACE/tests/manifest.json" "$ROOT/tests/manifest.json"
+          cp "$GITHUB_WORKSPACE/antt-project.json" "$ROOT/antt-project.json"
+          test -f "$ROOT/lib/src/Lib.antt"
+          test ! -d "$ROOT/lib/lib"
+
       - name: Re-run smoke harness against extracted artifact
         env:
           ROOT: ${{ steps.extract.outputs.root }}

@@ -173,7 +173,7 @@
       "shared_cache": false,
       "msg_contains": "",
       "allowed_exits": [0],
-      "rationale": "Same text, same build, fresh cache per run: verdicts must be identical."
+      "rationale": "Expected outcome is a local determinism invariant required by the Phase 3 assignment, not an upstream-doc claim; no AnTT syntax is invented (the file is T01). Statically derived, not executed locally."
     }
   ]
 }

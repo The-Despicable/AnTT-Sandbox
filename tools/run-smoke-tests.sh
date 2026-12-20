@@ -1,157 +1,235 @@
 #!/usr/bin/env bash
-# Canonical smoke-test harness for AnTT sandbox qualification.
-# Invoked once by the workflow. Executes T01 and T02 exactly once each.
-# Usage: ./tools/run-smoke-tests.sh <antt-binary-dir> <test-dir> <std-lib-dir> <results-file>
+# Manifest-driven smoke-test harness for AnTT build qualification.
+# Executes every test exactly once per configured run, capturing diagnostics and
+# resource measurements in that same execution.
+# Usage: run-smoke-tests.sh <antt-binary-dir> <project-dir> <results-file> <summary-file> <manifest-file>
 set -euo pipefail
 
-if [ $# -lt 4 ]; then
-    echo "Usage: $0 <antt-binary-dir> <test-dir> <std-lib-dir> <results-file>" >&2
-    exit 2
-fi
+usage() {
+    echo "Usage: $0 <antt-binary-dir> <project-dir> <results-file> <summary-file> <manifest-file>" >&2
+    exit 3
+}
+
+[ $# -eq 5 ] || usage
 
 ANTT_DIR="$1"
-TEST_DIR="$2"
-STD_LIB_DIR="$3"
-RESULTS_FILE="$4"
-
-export PATH="$ANTT_DIR:$PATH"
+PROJECT_DIR="$2"
+RESULTS_FILE="$3"
+SUMMARY_FILE="$4"
+MANIFEST_FILE="$5"
 
 ANTT_BIN="$ANTT_DIR/antt"
 
-# Qualification results
-QUALIFICATION_PASSED=true
-FAILURE_REASON=""
+if [ ! -x "$ANTT_BIN" ]; then
+    echo "antt binary not found or not executable: $ANTT_BIN" >&2
+    exit 3
+fi
+if [ ! -f "$MANIFEST_FILE" ]; then
+    echo "manifest not found: $MANIFEST_FILE" >&2
+    exit 3
+fi
+if [ ! -f "$PROJECT_DIR/antt-project.json" ]; then
+    echo "project config not found: $PROJECT_DIR/antt-project.json" >&2
+    exit 3
+fi
 
-# Cleanup trap for cache directories
-cleanup() {
-    if [ -n "${SMOKE_CACHE_DIR:-}" ]; then
-        rm -rf "$SMOKE_CACHE_DIR"
-    fi
-}
-trap cleanup EXIT
+export PATH="$ANTT_DIR:$PATH"
 
-# Write result variable to results file
+PLAN_FILE=$(mktemp)
+CACHE_ROOT=$(mktemp -d)
+trap 'rm -rf "$CACHE_ROOT"; rm -f "$PLAN_FILE"' EXIT
+
+: > "$RESULTS_FILE"
+: > "$SUMMARY_FILE"
+
 set_result() {
-    local key="$1"
-    local value="$2"
-    echo "${key}=${value}" >> "$RESULTS_FILE"
+    printf '%s=%s\n' "$1" "$2" >> "$RESULTS_FILE"
 }
 
-run_test_once() {
-    local test_name="$1"
-    local test_file="$2"
-    local diagnostics_file="$3"
-    local time_log="$4"
-    local expected_exit="$5"
-
-    # All human-readable output goes to stderr; only exit code goes to stdout
-    echo "=== $test_name ===" >&2
-    echo "Test file: $test_file" >&2
-    echo "Diagnostics: $diagnostics_file" >&2
-
-    export SMOKE_CACHE_DIR=$(mktemp -d)
-    export ANTT_CACHE_DIR="$SMOKE_CACHE_DIR"
-
-    # Execute exactly once, capture exit status without masking
-    if timeout --kill-after=5s 60s "$ANTT_BIN" check "$test_file" > "$diagnostics_file" 2>&1; then
-        TEST_EXIT=0
-    else
-        TEST_EXIT=$?
-    fi
-
-    echo "$test_name exit: $TEST_EXIT (expected $expected_exit)" >&2
-    echo "--- Diagnostics ---" >&2
-    cat "$diagnostics_file" >&2
-    echo "--- End diagnostics ---" >&2
-
-    # Capture resource measurements from a second execution
-    /usr/bin/time -v "$ANTT_BIN" check "$test_file" > /dev/null 2> "$time_log" || true
-
-    # Cleanup cache for this test
-    rm -rf "$SMOKE_CACHE_DIR"
-    unset ANTT_CACHE_DIR
-    unset SMOKE_CACHE_DIR
-
-    # Only exit code goes to stdout (captured by caller)
-    echo "$TEST_EXIT"
+summary_line() {
+    printf '%s\n' "$1" >> "$SUMMARY_FILE"
 }
 
-# ---- T01: Valid arithmetic identity ----
-T01_DIAGNOSTICS="/tmp/t01-diagnostics.txt"
-T01_TIME_LOG="/tmp/t01-time.log"
+contains_value() {
+    local needle="$1"
+    shift
+    local item
+    for item in "$@"; do
+        if [ "$item" = "$needle" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
 
-T01_EXIT=$(run_test_once \
-    "T01: Valid arithmetic identity" \
-    "$TEST_DIR/tests/T01_ValidArithmetic.antt" \
-    "$T01_DIAGNOSTICS" \
-    "$T01_TIME_LOG" \
-    "0")
+# Flatten the JSON manifest into a tab-separated plan. Python is present on the
+# GitHub-hosted Ubuntu runner; no AnTT syntax is invented here.
+python3 - "$MANIFEST_FILE" > "$PLAN_FILE" <<'PY'
+import json
+import sys
 
-set_result "T01_EXIT" "$T01_EXIT"
-set_result "T01_DIAGNOSTICS" "$T01_DIAGNOSTICS"
-set_result "T01_TIME_LOG" "$T01_TIME_LOG"
+with open(sys.argv[1], encoding="utf-8") as handle:
+    manifest = json.load(handle)
 
-if [ "$T01_EXIT" -ne 0 ]; then
-    echo "QUALIFICATION FAILED: T01 rejected (exit $T01_EXIT)" >&2
-    FAILURE_REASON="T01 rejected with exit $T01_EXIT"
-    QUALIFICATION_PASSED=false
-fi
+for test in manifest["tests"]:
+    row = [
+        test["id"],
+        test["file"],
+        test["expected"],
+        test.get("error_class", ""),
+        ",".join(test.get("flags", [])),
+        str(test.get("runs", 1)),
+        "true" if test.get("shared_cache") else "false",
+        test.get("msg_contains", ""),
+        ",".join(str(code) for code in test.get("allowed_exits", [0, 1])),
+        test.get("rationale", "").replace("|", "/").replace("\n", " "),
+    ]
+    print("|".join(row))
+PY
 
-echo "" >&2
+semantic_failures=0
+infra_failures=0
+passes=0
 
-# ---- T02: Invalid arithmetic proposition ----
-T02_DIAGNOSTICS="/tmp/t02-diagnostics.txt"
-T02_TIME_LOG="/tmp/t02-time.log"
+while IFS='|' read -r test_id test_file expected error_class flags_csv runs_csv shared_csv message_contains allowed_csv rationale; do
+    [ -n "$test_id" ] || continue
 
-T02_EXIT=$(run_test_once \
-    "T02: Invalid arithmetic proposition" \
-    "$TEST_DIR/tests/T02_InvalidProposition.antt" \
-    "$T02_DIAGNOSTICS" \
-    "$T02_TIME_LOG" \
-    "1")
-
-set_result "T02_EXIT" "$T02_EXIT"
-set_result "T02_DIAGNOSTICS" "$T02_DIAGNOSTICS"
-set_result "T02_TIME_LOG" "$T02_TIME_LOG"
-
-# T02 must be rejected with exit 1 (semantic rejection)
-if [ "$T02_EXIT" -eq 0 ]; then
-    echo "QUALIFICATION FAILED: T02 accepted (exit $T02_EXIT)" >&2
-    FAILURE_REASON="T02 accepted with exit 0 (invalid proof not rejected)"
-    QUALIFICATION_PASSED=false
-elif [ "$T02_EXIT" -eq 2 ]; then
-    echo "QUALIFICATION FAILED: T02 infrastructure failure (exit $T02_EXIT)" >&2
-    FAILURE_REASON="T02 infrastructure failure (exit 2)"
-    QUALIFICATION_PASSED=false
-elif [ "$T02_EXIT" -eq 3 ]; then
-    echo "QUALIFICATION FAILED: T02 could not tell (exit $T02_EXIT)" >&2
-    FAILURE_REASON="T02 resource limit or internal bug (exit 3)"
-    QUALIFICATION_PASSED=false
-elif [ "$T02_EXIT" -ne 1 ]; then
-    echo "QUALIFICATION FAILED: T02 unexpected exit code ($T02_EXIT)" >&2
-    FAILURE_REASON="T02 unexpected exit code $T02_EXIT"
-    QUALIFICATION_PASSED=false
-fi
-
-# Verify diagnostic contains expected mathematical type-mismatch
-if [ "$QUALIFICATION_PASSED" = true ]; then
-    if ! grep -qi 'TypeMismatch' "$T02_DIAGNOSTICS"; then
-        echo "QUALIFICATION FAILED: T02 diagnostic does not contain TypeMismatch" >&2
-        FAILURE_REASON="T02 missing TypeMismatch diagnostic"
-        QUALIFICATION_PASSED=false
+    flag_list=()
+    if [ -n "$flags_csv" ]; then
+        IFS=',' read -r -a flag_list <<< "$flags_csv"
     fi
-fi
 
-echo "" >&2
+    allowed_list=()
+    if [ -n "$allowed_csv" ]; then
+        IFS=',' read -r -a allowed_list <<< "$allowed_csv"
+    fi
 
-echo "=== Qualification Result ===" >&2
-if [ "$QUALIFICATION_PASSED" = true ]; then
-    echo "PASS: T01 accepted (exit 0), T02 rejected (exit 1) with TypeMismatch diagnostic" >&2
-    set_result "QUALIFICATION_PASSED" "true"
-    exit 0
+    run_count="$runs_csv"
+    shared_cache="$shared_csv"
+
+    summary_line "=== $test_id ($test_file) ==="
+    summary_line "Expected: $expected; error class: ${error_class:-none}; runs: $run_count; shared cache: $shared_cache"
+    summary_line "Rationale: $rationale"
+
+    first_exit=""
+    test_file_path="$PROJECT_DIR/tests/$test_file"
+    if [ ! -f "$test_file_path" ]; then
+        summary_line "FAIL_INFRA: test file missing: $test_file_path"
+        infra_failures=$((infra_failures + 1))
+        set_result "${test_id}_OUTCOME" "FAIL_INFRA"
+        continue
+    fi
+
+    shared_dir="$CACHE_ROOT/cache_$test_id"
+    if [ "$shared_cache" = "true" ]; then
+        mkdir -p "$shared_dir"
+    fi
+
+    run_index=1
+    while [ "$run_index" -le "$run_count" ]; do
+        if [ "$shared_cache" = "true" ]; then
+            cache_dir="$shared_dir"
+        else
+            cache_dir="$CACHE_ROOT/cache_${test_id}_${run_index}"
+            mkdir -p "$cache_dir"
+        fi
+        export ANTT_CACHE_DIR="$cache_dir"
+
+        diagnostics="/tmp/${test_id}-run${run_index}-diagnostics.txt"
+        time_log="/tmp/${test_id}-run${run_index}-time.log"
+        test_exit=0
+        set +e
+        /usr/bin/time -o "$time_log" -v timeout --kill-after=5s 60s \
+            "$ANTT_BIN" check "${flag_list[@]}" "$test_file_path" > "$diagnostics" 2>&1
+        test_exit=$?
+        set -e
+        unset ANTT_CACHE_DIR
+
+        wall_clock=$(grep 'Elapsed (wall clock) time' "$time_log" 2>/dev/null | sed 's/.*: //' | tr -d '[:space:]' || true)
+        [ -n "$wall_clock" ] || wall_clock="unknown"
+        peak_rss=$(grep 'Maximum resident set size' "$time_log" 2>/dev/null | awk '{print $NF}' || true)
+        [ -n "$peak_rss" ] || peak_rss="0"
+
+        outcome="PASS"
+        if ! contains_value "$test_exit" "${allowed_list[@]}"; then
+            if [ "$test_exit" -eq 2 ] || [ "$test_exit" -eq 3 ] || [ "$test_exit" -eq 124 ] || [ "$test_exit" -gt 3 ]; then
+                outcome="FAIL_INFRA"
+            else
+                outcome="FAIL_SEMANTIC"
+            fi
+        elif [ "$expected" = "accept" ] && [ "$test_exit" -ne 0 ]; then
+            outcome="FAIL_SEMANTIC"
+        elif [ "$expected" = "reject" ] && [ "$test_exit" -eq 0 ]; then
+            outcome="FAIL_SEMANTIC"
+        fi
+
+        if [ "$outcome" = "PASS" ] && [ -n "$error_class" ]; then
+            if ! grep -qi -- "$error_class" "$diagnostics"; then
+                outcome="FAIL_SEMANTIC"
+                summary_line "Missing expected error class: $error_class"
+            fi
+        fi
+        if [ "$outcome" = "PASS" ] && [ -n "$message_contains" ]; then
+            if ! grep -Fq -- "$message_contains" "$diagnostics"; then
+                outcome="FAIL_SEMANTIC"
+                summary_line "Missing expected message: $message_contains"
+            fi
+        fi
+
+        if [ "$outcome" = "PASS" ] && [ -n "$first_exit" ] && [ "$test_exit" != "$first_exit" ]; then
+            outcome="FAIL_SEMANTIC"
+            summary_line "Verdicts differ between runs: $first_exit vs $test_exit"
+        fi
+        if [ -z "$first_exit" ]; then
+            first_exit="$test_exit"
+        fi
+
+        set_result "${test_id}_RUN${run_index}_EXIT" "$test_exit"
+        set_result "${test_id}_RUN${run_index}_OUTCOME" "$outcome"
+        set_result "${test_id}_RUN${run_index}_DIAGNOSTICS" "$diagnostics"
+        set_result "${test_id}_RUN${run_index}_TIME_LOG" "$time_log"
+        set_result "${test_id}_RUN${run_index}_WALL_CLOCK" "$wall_clock"
+        set_result "${test_id}_RUN${run_index}_PEAK_RSS_KB" "$peak_rss"
+
+        summary_line "Run $run_index: exit=$test_exit outcome=$outcome wall=$wall_clock peak_rss_kb=$peak_rss"
+        summary_line "--- diagnostics (run $run_index) ---"
+        while IFS= read -r diag_line; do
+            summary_line "$diag_line"
+        done < "$diagnostics"
+        summary_line "--- end diagnostics ---"
+
+        if [ "$outcome" = "PASS" ]; then
+            passes=$((passes + 1))
+        elif [ "$outcome" = "FAIL_SEMANTIC" ]; then
+            semantic_failures=$((semantic_failures + 1))
+        else
+            infra_failures=$((infra_failures + 1))
+        fi
+
+        run_index=$((run_index + 1))
+    done
+done < "$PLAN_FILE"
+
+if [ "$semantic_failures" -eq 0 ] && [ "$infra_failures" -eq 0 ]; then
+    qualification="true"
 else
-    echo "FAIL: $FAILURE_REASON" >&2
-    set_result "QUALIFICATION_PASSED" "false"
-    set_result "FAILURE_REASON" "$FAILURE_REASON"
+    qualification="false"
+fi
+
+set_result "QUALIFICATION_PASSED" "$qualification"
+set_result "PASS_COUNT" "$passes"
+set_result "FAIL_SEMANTIC_COUNT" "$semantic_failures"
+set_result "FAIL_INFRA_COUNT" "$infra_failures"
+
+summary_line ""
+summary_line "Qualification passed: $qualification"
+summary_line "PASS=$passes FAIL_SEMANTIC=$semantic_failures FAIL_INFRA=$infra_failures"
+summary_line "These tests qualify a build; they do not establish kernel soundness."
+
+if [ "$semantic_failures" -gt 0 ]; then
     exit 1
 fi
+if [ "$infra_failures" -gt 0 ]; then
+    exit 2
+fi
+exit 0

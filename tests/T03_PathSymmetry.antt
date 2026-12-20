@@ -1,0 +1,13 @@
+-- Phase 3 positive: std.Path lemmas beyond refl.
+-- Syntax: antt/docs/primer.md section 5; docs/primer/src/Toy.antt.
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+abbrev p : (2 +ᴺ 2) ≡ 4
+p = refl
+
+abbrev p-sym : 4 ≡ (2 +ᴺ 2)
+p-sym = sym p
+
+abbrev p-trans : (2 +ᴺ 2) ≡ (2 +ᴺ 2)
+p-trans = p ∙ p-sym

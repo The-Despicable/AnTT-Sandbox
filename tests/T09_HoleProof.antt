@@ -1,0 +1,7 @@
+-- Phase 3: explicit hole in the proof body of a complete, valid proposition.
+-- Final mode (no flag): refused (primer section 2.2).
+-- Development mode (--allow-holes): admitted provisionally, NOT final verification.
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
+
+abbrev hole-proof : Id ℕᴺ (2 +ᴺ 2) 4
+hole-proof = ?

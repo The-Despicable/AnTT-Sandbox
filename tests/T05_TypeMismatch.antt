@@ -1,0 +1,6 @@
+-- Phase 3 negative: ill-typed term (Nat where an identity proof is expected).
+-- Expected error class: TypeMismatch (antt/docs/primer.md section 2.4).
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
+
+abbrev wrong-term : Id ℕᴺ (2 +ᴺ 2) 4
+wrong-term = zeroᴺ

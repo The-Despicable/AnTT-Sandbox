@@ -1,6 +1,6 @@
 {
   "name": "smoke",
-  "src": ".",
-  "mounts": {"std": "./lib"},
+  "src": "tests",
+  "mounts": {"std": "lib"},
   "native-extensions": ["nat"]
 }

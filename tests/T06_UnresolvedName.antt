@@ -1,0 +1,6 @@
+-- Phase 3 negative: unresolved name.
+-- Expected error class: Scope (antt/docs/primer.md section 2.4).
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
+
+abbrev missing-name : ℕᴺ
+missing-name = a_name_that_is_not_declared

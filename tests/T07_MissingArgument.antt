@@ -1,0 +1,10 @@
+-- Phase 3 negative: too few arguments (partial application used as Nat).
+-- Expected error class: TypeMismatch (antt/docs/primer.md section 2.4).
+-- No distinct missing-argument error class is documented upstream.
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
+
+f : ℕᴺ → ℕᴺ → ℕᴺ
+f x y = x
+
+abbrev too-few-args : ℕᴺ
+too-few-args = f 2

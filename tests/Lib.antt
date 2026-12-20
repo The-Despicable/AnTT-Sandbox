@@ -1,0 +1,13 @@
+-- Root module of the smoke-test library.
+-- Declares every test file under src (see antt/docs/primer.md section 4.8 and
+-- antt/docs/packaging.md: a file that no mod line names is not a module).
+mod T01_ValidArithmetic
+mod T02_InvalidProposition
+mod T03_PathSymmetry
+mod T04_NativePower
+mod T05_TypeMismatch
+mod T06_UnresolvedName
+mod T07_MissingArgument
+mod T08_MalformedModule
+mod T09_HoleProof
+mod T10_AxiomUndeclared

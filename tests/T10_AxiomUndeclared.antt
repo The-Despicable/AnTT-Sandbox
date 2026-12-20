@@ -1,0 +1,8 @@
+-- Phase 3: axiom whose whole name is not listed in the project file.
+-- Refused (antt/docs/primer.md section 1).
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
+
+axiom assumed : ℕᴺ
+
+abbrev uses-axiom : ℕᴺ
+uses-axiom = assumed

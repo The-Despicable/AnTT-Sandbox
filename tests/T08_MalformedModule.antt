@@ -1,0 +1,9 @@
+-- Phase 3 negative: mod line whose child has no file.
+-- Refused at that line (antt/docs/packaging.md; primer section 2.4).
+-- The exact error class is not documented; the harness checks the message.
+mod MissingChild
+
+from Prim.Native.Nat use ℕ as ℕᴺ, zero as zeroᴺ, suc as sucᴺ, ◌+◌ as ◌+ᴺ◌
+
+abbrev ok : Id ℕᴺ (2 +ᴺ 2) 4
+ok = refl

@@ -1,0 +1,7 @@
+-- Phase 3 positive: nontrivial native arithmetic identity.
+-- Syntax and expected normal form: antt/docs/primer.md section 6.4
+-- ("2 ^ 8 * 2 ^ 8 ≡ 2 ^ 16" and "1 + 1 ≡ 2" hold by refl).
+from Prim.Native.Nat use ℕ as ℕᴺ, ◌^◌ as ◌^ᴺ◌, ◌*◌ as ◌*ᴺ◌
+
+abbrev pow-identity : Id ℕᴺ ((2 ^ᴺ 8) *ᴺ (2 ^ᴺ 8)) (2 ^ᴺ 16)
+pow-identity = refl

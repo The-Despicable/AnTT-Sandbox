@@ -1,0 +1,48 @@
+name: Lint
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout sandbox repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint (pinned by checksum)
+        run: |
+          set -euo pipefail
+          curl -fsSLO https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz' | sha256sum -c -
+          tar -xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint
+          mkdir -p "$RUNNER_TEMP/tools"
+          mv actionlint "$RUNNER_TEMP/tools/actionlint"
+
+      - name: Install shellcheck (pinned by checksum)
+        run: |
+          set -euo pipefail
+          curl -fsSLO https://github.com/koalaman/shellcheck/releases/download/v0.9.0/shellcheck-v0.9.0.linux.x86_64.tar.xz
+          echo '700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f  shellcheck-v0.9.0.linux.x86_64.tar.xz' | sha256sum -c -
+          tar -xJf shellcheck-v0.9.0.linux.x86_64.tar.xz
+          mv shellcheck-v0.9.0/shellcheck "$RUNNER_TEMP/tools/shellcheck"
+
+      - name: Run actionlint
+        env:
+          PATH_TOOLS: ${{ runner.temp }}/tools
+        run: |
+          set -euo pipefail
+          export PATH="$PATH_TOOLS:$PATH"
+          "$PATH_TOOLS/actionlint" -color .github/workflows/*.yml
+
+      - name: Run shellcheck
+        env:
+          PATH_TOOLS: ${{ runner.temp }}/tools
+        run: |
+          set -euo pipefail
+          "$PATH_TOOLS/shellcheck" tools/*.sh
